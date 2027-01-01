@@ -25,10 +25,25 @@ test "each keyword is read, ignoring case, first value wins" {
     assert c.pubkey_authentication == .Some(true)
 }
 
-test "the first value of a repeated keyword wins" {
-    let .Some(c) = parse(bytes("Port 22\nPort 99\nMaxAuthTries 3\nMaxAuthTries 8\n"))? else { assert false; return }
-    assert c.port == .Some(22)
+test "the first value of a repeated single-valued keyword wins" {
+    let .Some(c) = parse(bytes("MaxAuthTries 3\nMaxAuthTries 8\nPasswordAuthentication no\nPasswordAuthentication yes\n"))? else { assert false; return }
     assert c.max_auth_tries == .Some(3)
+    assert c.password_authentication == .Some(false)
+}
+
+test "a repeated Port, ListenAddress or HostKey is an error" {
+    for text in ["Port 22\nPort 99\n", "ListenAddress 0.0.0.0\nListenAddress ::1\n", "HostKey /a\nHostKey /b\n"] {
+        let made = try { parse(bytes(text))? }
+        assert made is .Err(_)
+    }
+}
+
+test "Keyword=value is accepted as sshd does" {
+    let .Some(c) = parse(bytes("Port=2222\nMaxAuthTries=4\nPasswordAuthentication=no\nChrootDirectory=/srv\n"))? else { assert false; return }
+    assert c.port == .Some(2222)
+    assert c.max_auth_tries == .Some(4)
+    assert c.password_authentication == .Some(false)
+    assert c.chroot_directory == .Some(bytes("/srv"))
 }
 
 test "comments, blank lines and whitespace are ignored" {

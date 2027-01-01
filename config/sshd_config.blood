@@ -66,25 +66,25 @@ priv fn take_line(seg: [u8]) -> Vec<u8> {
 priv fn process_line(mut cfg: Config, raw: [u8], line_no: u64) -> () fails { ConfigErr } {
     let text = trim(strip_comment(raw))
     if text.len() == 0 { return }
-    let .Some((kw, rest)) = split_keyword(text) else { return }
-    if eq_ignore_case(kw, "match") { fail ConfigErr.Bad { line: line_no, reason: "Match blocks are not supported" } }
-    let value = trim(strip_quotes(trim(rest)))
+    let .Some((kw0, rest0)) = split_keyword(text) else { return }
+    if eq_ignore_case(kw0, "match") { fail ConfigErr.Bad { line: line_no, reason: "Match blocks are not supported" } }
+    // `Keyword=value` and `Keyword value` are both accepted, as sshd does.
+    let (kw, value_rest) = split_eq(kw0, rest0)
+    let value = trim(strip_quotes(trim(value_rest)))
     if eq_ignore_case(kw, "port") {
-        if cfg.port is .None {
-            let .Some(p) = parse_uint(value) else { return bad(line_no, "port is not a number")? }
-            if p < 1 || p > 65535 { return bad(line_no, "port out of range")? }
-            cfg.port = .Some(p.to_u16())
-        }
+        // sshd listens on every Port, so a second one cannot be dropped.
+        if cfg.port is .Some(_) { return bad(line_no, "port may only be given once")? }
+        let .Some(p) = parse_uint(value) else { return bad(line_no, "port is not a number")? }
+        if p < 1 || p > 65535 { return bad(line_no, "port out of range")? }
+        cfg.port = .Some(p.to_u16())
     } else if eq_ignore_case(kw, "listenaddress") {
-        if cfg.listen_address is .None {
-            if value.len() == 0 { return bad(line_no, "listenaddress needs a value")? }
-            cfg.listen_address = .Some(value)
-        }
+        if cfg.listen_address is .Some(_) { return bad(line_no, "listenaddress may only be given once")? }
+        if value.len() == 0 { return bad(line_no, "listenaddress needs a value")? }
+        cfg.listen_address = .Some(value)
     } else if eq_ignore_case(kw, "hostkey") {
-        if cfg.host_key is .None {
-            if value.len() == 0 { return bad(line_no, "hostkey needs a path")? }
-            cfg.host_key = .Some(value)
-        }
+        if cfg.host_key is .Some(_) { return bad(line_no, "hostkey may only be given once")? }
+        if value.len() == 0 { return bad(line_no, "hostkey needs a path")? }
+        cfg.host_key = .Some(value)
     } else if eq_ignore_case(kw, "authorizedkeysfile") {
         if cfg.authorized_keys_file is .None {
             if value.len() == 0 { return bad(line_no, "authorizedkeysfile needs a path")? }
@@ -178,6 +178,21 @@ priv fn split_keyword(line: [u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let rest: Vec<u8> = []
     for i in end..line.len { rest.push(line[i]) }
     .Some((kw, rest))
+}
+
+/// If the first token is `Keyword=value`, split it at the `=`; otherwise return it unchanged.
+priv fn split_eq(move kw: Vec<u8>, move rest: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    for i in 0..kw.len() {
+        if kw[i] == '=' {
+            let k: Vec<u8> = []
+            for j in 0..i { k.push(kw[j]) }
+            let v: Vec<u8> = []
+            for j in i + 1..kw.len() { v.push(kw[j]) }
+            for j in 0..rest.len() { v.push(rest[j]) }
+            return (k, v)
+        }
+    }
+    (kw, rest)
 }
 
 /// Remove one surrounding pair of double quotes.
