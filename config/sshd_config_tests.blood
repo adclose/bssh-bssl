@@ -1,0 +1,92 @@
+// Tests for the sshd_config subset, written for bssh.
+
+namespace sshconfig
+
+priv fn bytes(text: str) -> Vec<u8> {
+    let raw = std.bytes.of_str(text)
+    let v: Vec<u8> = []
+    for i in 0..raw.len() { v.push(raw[i]) }
+    v
+}
+
+test "each keyword is read, ignoring case, first value wins" {
+    let .Some(c) = parse(bytes("Port 2200\nLISTENADDRESS 0.0.0.0:2222\nHostKey /etc/ssh/kh\nAuthorizedKeysFile ~/.ssh/authorized_keys\nChrootDirectory /srv\nMaxAuthTries 5\nMaxStartups 10:30:60\nLoginGraceTime 60\nClientAliveInterval 30\nClientAliveCountMax 4\nPasswordAuthentication no\nPubkeyAuthentication yes\n"))? else { assert false; return }
+    assert c.port == .Some(2200)
+    assert c.listen_address == .Some(bytes("0.0.0.0:2222"))
+    assert c.host_key == .Some(bytes("/etc/ssh/kh"))
+    assert c.authorized_keys_file == .Some(bytes("~/.ssh/authorized_keys"))
+    assert c.chroot_directory == .Some(bytes("/srv"))
+    assert c.max_auth_tries == .Some(5)
+    assert c.max_startups == .Some(bytes("10:30:60"))
+    assert c.login_grace_time == .Some(60)
+    assert c.client_alive_interval == .Some(30)
+    assert c.client_alive_count_max == .Some(4)
+    assert c.password_authentication == .Some(false)
+    assert c.pubkey_authentication == .Some(true)
+}
+
+test "the first value of a repeated keyword wins" {
+    let .Some(c) = parse(bytes("Port 22\nPort 99\nMaxAuthTries 3\nMaxAuthTries 8\n"))? else { assert false; return }
+    assert c.port == .Some(22)
+    assert c.max_auth_tries == .Some(3)
+}
+
+test "comments, blank lines and whitespace are ignored" {
+    let .Some(c) = parse(bytes("\n  # a comment\nPort\t2200 # trailing comment\n\n# after\nPubkeyAuthentication  yes\n"))? else { assert false; return }
+    assert c.port == .Some(2200)
+    assert c.pubkey_authentication == .Some(true)
+    assert c.password_authentication is .None
+}
+
+test "quoted values, and a hash inside quotes is not a comment" {
+    let .Some(c) = parse(bytes("AuthorizedKeysFile \"/srv/keys #1\"\n"))? else { assert false; return }
+    assert c.authorized_keys_file == .Some(bytes("/srv/keys #1"))
+}
+
+test "an empty file parses to no options" {
+    let .Some(c) = parse(bytes(""))? else { assert false; return }
+    assert c.port is .None
+    assert c.host_key is .None
+    assert c.password_authentication is .None
+}
+
+test "unknown keyword fails with its line number" {
+    let made = try { parse(bytes("Port 22\nBogusDirective 1\n"))? }
+    let .Err(ConfigErr.Bad { line: n, reason: r }) = made else { assert false; return }
+    assert n == 2
+    assert r.contains("BogusDirective")
+}
+
+test "Match blocks are refused" {
+    let made = try { parse(bytes("Port 22\nMatch host example.com\n"))? }
+    let .Err(ConfigErr.Bad { line: n, reason: r }) = made else { assert false; return }
+    assert n == 2
+    assert r.contains("Match")
+}
+
+test "a bad value on a later line names that line" {
+    let made = try { parse(bytes("Port 22\nMaxAuthTries abc\n"))? }
+    let .Err(ConfigErr.Bad { line: n, .. }) = made else { assert false; return }
+    assert n == 2
+}
+
+test "malformed values are refused" {
+    for line in ["Port", "Port 0", "Port 70000", "Port abc", "MaxAuthTries 0", "LoginGraceTime -5",
+        "PasswordAuthentication maybe", "PubkeyAuthentication 2", "HostKey", "ListenAddress",
+        "MaxStartups 10:30:60:90", "MaxStartups :30", "ChrootDirectory", "ClientAliveCountMax 0",
+        "ClientAliveInterval x"] {
+        let made = try { parse(bytes(line))? }
+        assert made is .Err(_)
+    }
+}
+
+test "a bare unknown keyword is also an error" {
+    let made = try { parse(bytes("nonsense\n"))? }
+    assert made is .Err(_)
+}
+
+test "flag words accept yes, no, 1 and 0" {
+    let .Some(c) = parse(bytes("PasswordAuthentication 1\nPubkeyAuthentication 0\n"))? else { assert false; return }
+    assert c.password_authentication == .Some(true)
+    assert c.pubkey_authentication == .Some(false)
+}
