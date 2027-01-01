@@ -13,7 +13,8 @@ namespace sshkey
 @repr(C) struct StatVfs { words: [u64; 32] }
 
 /// What randomness needs from the machine. Provide it where keys are made or connections run.
-extern service Entropy {
+/// Shareable: every function is thread-safe and writes only into the buffers it is given.
+shareable extern service Entropy {
     fn getentropy(mut out: [u8]) -> i32 = "getentropy"
     fn sched_yield() -> i32 = "sched_yield"
     fn clock_gettime(clock: i32, mut t: Timespec) -> i32 = "clock_gettime"

@@ -1,4 +1,4 @@
 Workspace {
-    members: ["wire", "keys", "transport", "sftp", "disk", "server", "net", "bssl/sha2", "bssl/mac", "bssl/sha3", "bssl/mlkem", "bssl/mldsa", "bssl/aes", "bssl/ec"]
+    members: ["wire", "keys", "transport", "sftp", "disk", "server", "net", "sshd", "bssl/sha2", "bssl/mac", "bssl/sha3", "bssl/mlkem", "bssl/mldsa", "bssl/aes", "bssl/ec"]
     toolchain: "0.0.25"
 }

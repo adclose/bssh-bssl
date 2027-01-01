@@ -63,18 +63,21 @@ priv fn flush(fd: std.os.Fd, mut c: sshserver.Connection, until: u64) -> Option<
         let out = c.take_output()
         if out.len() == 0 { break }
         if !send(fd, out.view_of(), until) { return .Some(.Network) }
-        if !feed(mut c, []) {
+        if feed(mut c, []) is .Some(end) {
             // Tell the peer why, if it is still listening.
             let _ = send(fd, c.take_output().view_of(), until)
-            return .Some(.Protocol)
+            return .Some(end)
         }
     }
     .None
 }
 
-priv fn feed(mut c: sshserver.Connection, data: [u8]) -> bool needs { sshkey.Entropy, sshserver.Auth, sshsftp.Storage } {
-    let fed: Result<(), sshserver.ConnErr> = try c.feed(data)
-    fed.is_ok()
+/// Why to stop, if the connection is over after these bytes.
+priv fn feed(mut c: sshserver.Connection, data: [u8]) -> Option<End> needs { sshkey.Entropy, sshserver.Auth, sshsftp.Storage } {
+    match try { c.feed(data)? } {
+        .Ok(_) => .None,
+        .Err(e) => .Some(if e is .Closed { End.Closed } else { End.Protocol }),
+    }
 }
 
 /// The next bytes from the peer; none means it closed.
@@ -109,9 +112,10 @@ pub fn pump(fd: std.os.Fd, mut c: sshserver.Connection, limits: Limits)
         }
         let buf = try { got? } catch { std.sys.IoError { .. } => return .Network }
         if buf.len() == 0 { return .Closed }
-        if !feed(mut c, buf.view_of()) {
+        if feed(mut c, buf.view_of()) is .Some(end) {
+            // Tell the peer why, if it is still listening.
             let _ = send(fd, c.take_output().view_of(), until)
-            return .Protocol
+            return end
         }
     }
     .Closed

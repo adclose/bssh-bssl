@@ -36,11 +36,12 @@ const REASON_NO_MORE_AUTH: u32 = 14
 
 @derive(Copy, Eq, Show)
 pub enum ConnErr {
-    /// The transport failed: a bad packet, a failed exchange, or the peer disconnected.
+    /// The transport failed: a bad packet or a failed exchange.
     Transport,
     /// A message that is malformed or not allowed now.
     Protocol,
     TooManyAuthFailures,
+    /// The connection is over: the client disconnected, or it was closed here before.
     Closed,
 }
 
@@ -182,8 +183,8 @@ priv fn Connection.process(mut c: Connection, data: [u8]) -> Option<ConnErr> nee
     let at: u64 = 0
     loop {
         let n = std.num.min(data.len - at, FEED_STEP)
-        let fed: Option<()> = try c.transport.feed(data[at..at + n])
-        if fed.is_none() { return .Some(.Transport) }
+        let fed: Result<(), ConnErr> = try { fed(mut c.transport, data[at..at + n])? }
+        if fed is .Err(e) { return .Some(e) }
         at += n
         while true {
             let .Some(message) = c.transport.next_message() else { break }
@@ -203,6 +204,13 @@ priv fn Connection.process(mut c: Connection, data: [u8]) -> Option<ConnErr> nee
         ConnErr.Closed => return .Some(.Closed),
     }
     .None
+}
+
+priv fn fed(mut t: sshtransport.Transport, data: [u8]) needs { sshkey.Entropy } fails { ConnErr } {
+    try { t.feed(data)? } catch {
+        sshtransport.TransportErr.PeerDisconnected => fail ConnErr.Closed,
+        _ => fail ConnErr.Transport,
+    }
 }
 
 priv fn Connection.send(mut c: Connection, m: bssh.SshBuf) needs { sshkey.Entropy } fails { ConnErr } {

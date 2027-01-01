@@ -1,0 +1,15 @@
+namespace bsshd
+
+test "a key line with a limit the server cannot enforce is not used" {
+    provide { std.sys.Host, sshkey.Entropy } {
+        let key = sshkey.Key.generate(.Mldsa44Ed25519)?
+        let line = key.to_line()?
+        assert usable_key(line) is .Some(_)
+        assert usable_key("restrict ${line}") is .Some(_)
+        assert usable_key("from=\"10.0.0.1\" ${line}") is .None
+        assert usable_key("command=\"ls\" ${line}") is .None
+        assert usable_key("expiry-time=\"20990101Z\" ${line}") is .None
+        assert usable_key("cert-authority ${line}") is .None
+        assert usable_key("not a key") is .None
+    }
+}

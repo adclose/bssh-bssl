@@ -1,0 +1,17 @@
+Package {
+    name: "bsshd"
+    version: "0.1.0"
+    entry: "bsshd.main"
+    caps: [.Fs, .Net, .Env, .Clock, .Scheduler, .Stdio]
+    // No C symbols of its own.
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "bssh" }
+        Dep { name: "sshkey", allow_ffi: true }
+        Dep { name: "sshtransport", allow_ffi: true }
+        Dep { name: "sshsftp" }
+        Dep { name: "sshdisk", allow_ffi: true }
+        Dep { name: "sshserver", allow_ffi: true }
+        Dep { name: "sshnet", allow_ffi: true }
+    ]
+}

@@ -575,3 +575,15 @@ test "a classical user key logs in only when the server allows it" {
         }
     }
 }
+
+test "a client that says goodbye is a close, not a failure" {
+    provide { std.sys.Host, sshkey.Entropy } {
+        provide { CodeUser(host_key()?.to_blob()?), sshsftp.MemoryStorage(0u32) } {
+            let p = connect(host_key()?)?
+            p.t.disconnect(11u32, "bye")?
+            let bytes = p.t.take_output()
+            let r: Result<(), ConnErr> = try { p.s.feed(bytes.view_of())? }
+            assert r is .Err(.Closed)
+        }
+    }
+}

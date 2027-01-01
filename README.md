@@ -30,6 +30,7 @@ is. What exists:
 | `sshserver` (`server/`) | Login, the session channel and the `sftp` subsystem, joining the two above. Does no I/O | `sshtransport`, `sshsftp` |
 | `sshdisk` (`disk/`) | SFTP storage over a real directory. Never follows symbolic links | The operating system's files |
 | `sshnet` (`net/`) | Runs one server connection over a socket, with login and idle time limits | `sshserver`; the network and a clock |
+| `bsshd` (`sshd/`) | An SFTP-only server program: one user, public-key login, one directory | everything above |
 
 **Post-quantum by default.** Algorithms a quantum computer could break are refused unless you turn
 them on: see [Classical algorithms](#classical-algorithms).
@@ -38,6 +39,22 @@ The goal is a drop-in replacement for OpenSSH. It is far from that today: there 
 `sshd`, `scp` or `ssh-keygen` programs. See [PORT.md](PORT.md) for the plan. The translation was written with AI assistance (Claude) and has not been
 independently reviewed. Do not rely on it for security. Licensed as OpenSSH is; see [LICENCE](LICENCE) and the notice
 at the top of each translated file.
+
+## Running the server
+
+```sh
+blood build bsshd.main -o bsshd
+./bsshd 2222 host_key alice authorized_keys /srv/files        # PORT HOST_KEY USER AUTHORIZED_KEYS DIRECTORY [ADDRESS]
+```
+
+The host key is an OpenSSH private key file without a passphrase (`ssh-keygen -t
+mldsa44-ed25519`). Clients need post-quantum keys, so OpenSSH 10.7 or newer. It listens on
+127.0.0.1 unless given an address, serves 10 sessions at a time, and logs to standard error.
+
+A login has 120 seconds, and a session idle for 900 seconds is closed.
+
+It has no privilege separation and no configuration file yet, and it has not been reviewed. It runs
+with all the rights of the account that starts it: do not run it as root.
 
 ## Install
 
