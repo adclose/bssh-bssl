@@ -28,6 +28,7 @@ is. What exists:
 | `sshtransport` (`transport/`) | Version exchange, packets, key exchange, rekeying. Does no I/O | `sshkey` |
 | `sshsftp` (`sftp/`) | SFTP version 3 server over a storage interface you supply. Does no I/O | Nothing: `caps: []`, no C |
 | `sshserver` (`server/`) | Login, the session channel and the `sftp` subsystem, joining the two above. Does no I/O | `sshtransport`, `sshsftp` |
+| `sshconfig` (`config/`) | The `sshd_config` options a SFTP-only server needs. Does no I/O | Nothing: `caps: []`, no C |
 | `sshdisk` (`disk/`) | SFTP storage over a real directory. Never follows symbolic links | The operating system's files |
 | `sshnet` (`net/`) | Runs one server connection over a socket, with login and idle time limits | `sshserver`; the network and a clock |
 

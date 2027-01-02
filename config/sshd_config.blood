@@ -1,0 +1,260 @@
+// The subset of `sshd_config` a SFTP-only server needs, following OpenSSH's servconf.c. Keywords are
+// matched ignoring case, the first value of a keyword wins, an unknown keyword is an error with its
+// line number, and `Match` blocks are refused. Only what is named here is recognised.
+//
+// Written for bssh from openssh-portable ff2488f5. Unofficial; not affiliated with the OpenSSH project.
+// The original notices are in NOTICES.
+
+namespace sshconfig
+
+pub enum ConfigErr {
+    Bad { line: u64, reason: str },
+}
+
+/// The options of a parsed `sshd_config`. Each is set once, on its first occurrence; an option not
+/// present is `.None` and the caller applies its default.
+pub struct Config {
+    port: Option<u16>,
+    listen_address: Option<Vec<u8>>,
+    host_key: Option<Vec<u8>>,
+    authorized_keys_file: Option<Vec<u8>>,
+    chroot_directory: Option<Vec<u8>>,
+    max_auth_tries: Option<u32>,
+    max_startups: Option<Vec<u8>>,
+    login_grace_time: Option<u32>,
+    client_alive_interval: Option<u32>,
+    client_alive_count_max: Option<u32>,
+    password_authentication: Option<bool>,
+    pubkey_authentication: Option<bool>,
+}
+
+pub fn Config.new() -> Config {
+    Config {
+        port: .None, listen_address: .None, host_key: .None, authorized_keys_file: .None,
+        chroot_directory: .None, max_auth_tries: .None, max_startups: .None,
+        login_grace_time: .None, client_alive_interval: .None, client_alive_count_max: .None,
+        password_authentication: .None, pubkey_authentication: .None,
+    }
+}
+
+/// Parse a whole `sshd_config` from bytes. Fails on the first bad line, naming its number.
+pub fn parse(data: [u8]) -> Option<Config> fails { ConfigErr } {
+    let cfg = Config.new()
+    let i = 0u64
+    let line_no = 1u64
+    while i < data.len {
+        let start = i
+        let end = i
+        while end < data.len && data[end] != '\n' { end = end + 1 }
+        let line = take_line(data[start..end])
+        process_line(mut cfg, line, line_no)?
+        i = if end < data.len { end + 1 } else { end }
+        line_no = line_no + 1
+    }
+    .Some(cfg)
+}
+
+/// One line, minus a trailing carriage return.
+priv fn take_line(seg: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let n = if seg.len > 0 && seg[seg.len - 1] == '\r' { seg.len - 1 } else { seg.len }
+    for i in 0..n { out.push(seg[i]) }
+    out
+}
+
+priv fn process_line(mut cfg: Config, raw: [u8], line_no: u64) -> () fails { ConfigErr } {
+    let text = trim(strip_comment(raw))
+    if text.len() == 0 { return }
+    let .Some((kw0, rest0)) = split_keyword(text) else { return }
+    if eq_ignore_case(kw0, "match") { fail ConfigErr.Bad { line: line_no, reason: "Match blocks are not supported" } }
+    // `Keyword=value` and `Keyword value` are both accepted, as sshd does.
+    let (kw, value_rest) = split_eq(kw0, rest0)
+    let raw_value = trim(value_rest)
+    let opens = raw_value.len() > 0 && raw_value[0] == '"'
+    let closes = raw_value.len() > 0 && raw_value[raw_value.len() - 1] == '"'
+    if opens != closes || (opens && raw_value.len() < 2) { return bad(line_no, "unmatched quote")? }
+    let value = trim(strip_quotes(raw_value.view_of()))
+    if eq_ignore_case(kw, "port") {
+        // sshd listens on every Port, so a second one cannot be dropped.
+        if cfg.port is .Some(_) { return bad(line_no, "port may only be given once")? }
+        let .Some(p) = parse_uint(value) else { return bad(line_no, "port is not a number")? }
+        if p < 1 || p > 65535 { return bad(line_no, "port out of range")? }
+        cfg.port = .Some(p.to_u16())
+    } else if eq_ignore_case(kw, "listenaddress") {
+        if cfg.listen_address is .Some(_) { return bad(line_no, "listenaddress may only be given once")? }
+        if value.len() == 0 { return bad(line_no, "listenaddress needs a value")? }
+        cfg.listen_address = .Some(value)
+    } else if eq_ignore_case(kw, "hostkey") {
+        if cfg.host_key is .Some(_) { return bad(line_no, "hostkey may only be given once")? }
+        if value.len() == 0 { return bad(line_no, "hostkey needs a path")? }
+        cfg.host_key = .Some(value)
+    } else if eq_ignore_case(kw, "authorizedkeysfile") {
+        if cfg.authorized_keys_file is .None {
+            if value.len() == 0 { return bad(line_no, "authorizedkeysfile needs a path")? }
+            cfg.authorized_keys_file = .Some(value)
+        }
+    } else if eq_ignore_case(kw, "chrootdirectory") {
+        if cfg.chroot_directory is .None {
+            if value.len() == 0 { return bad(line_no, "chrootdirectory needs a path")? }
+            cfg.chroot_directory = .Some(value)
+        }
+    } else if eq_ignore_case(kw, "maxauthtries") {
+        if cfg.max_auth_tries is .None {
+            let .Some(n) = parse_uint(value) else { return bad(line_no, "maxauthtries is not a number")? }
+            if n < 1 || n > 0xffffffff { return bad(line_no, "maxauthtries out of range")? }
+            cfg.max_auth_tries = .Some(n.to_u32())
+        }
+    } else if eq_ignore_case(kw, "maxstartups") {
+        if cfg.max_startups is .None {
+            if !is_max_startups(value) { return bad(line_no, "maxstartups must be N or N:rate:full")? }
+            cfg.max_startups = .Some(value)
+        }
+    } else if eq_ignore_case(kw, "logingracetime") {
+        if cfg.login_grace_time is .None {
+            let .Some(n) = parse_uint(value) else { return bad(line_no, "logingracetime is not a number")? }
+            if n > 0xffffffff { return bad(line_no, "logingracetime out of range")? }
+            cfg.login_grace_time = .Some(n.to_u32())
+        }
+    } else if eq_ignore_case(kw, "clientaliveinterval") {
+        if cfg.client_alive_interval is .None {
+            let .Some(n) = parse_uint(value) else { return bad(line_no, "clientaliveinterval is not a number")? }
+            if n > 0xffffffff { return bad(line_no, "clientaliveinterval out of range")? }
+            cfg.client_alive_interval = .Some(n.to_u32())
+        }
+    } else if eq_ignore_case(kw, "clientalivecountmax") {
+        if cfg.client_alive_count_max is .None {
+            let .Some(n) = parse_uint(value) else { return bad(line_no, "clientalivecountmax is not a number")? }
+            if n > 0xffffffff { return bad(line_no, "clientalivecountmax out of range")? }
+            cfg.client_alive_count_max = .Some(n.to_u32())
+        }
+    } else if eq_ignore_case(kw, "passwordauthentication") {
+        if cfg.password_authentication is .None {
+            let .Some(flag) = parse_flag(value) else { return bad(line_no, "passwordauthentication needs yes or no")? }
+            cfg.password_authentication = .Some(flag)
+        }
+    } else if eq_ignore_case(kw, "pubkeyauthentication") {
+        if cfg.pubkey_authentication is .None {
+            let .Some(flag) = parse_flag(value) else { return bad(line_no, "pubkeyauthentication needs yes or no")? }
+            cfg.pubkey_authentication = .Some(flag)
+        }
+    } else {
+        let name = bytes_to_text(kw)
+        fail ConfigErr.Bad { line: line_no, reason: "unknown keyword \"${name}\"" }
+    }
+}
+
+priv fn bad(line: u64, reason: str) fails { ConfigErr } {
+    fail ConfigErr.Bad { line: line, reason: reason.clone() }
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// Up to the first `#` that starts a word and is not inside a double-quoted string.
+priv fn strip_comment(line: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let quoted = false
+    for i in 0..line.len {
+        if line[i] == '"' { quoted = !quoted }
+        if line[i] == '#' && !quoted && (i == 0 || is_space(line[i - 1])) { break }
+        out.push(line[i])
+    }
+    out
+}
+
+priv fn trim(s: [u8]) -> Vec<u8> {
+    let start = 0u64
+    while start < s.len && is_space(s[start]) { start = start + 1 }
+    let end = s.len
+    while end > start && is_space(s[end - 1]) { end = end - 1 }
+    let out: Vec<u8> = []
+    for i in start..end { out.push(s[i]) }
+    out
+}
+
+/// The first whitespace-delimited token and the rest of the line.
+priv fn split_keyword(line: [u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let end = 0u64
+    while end < line.len && !is_space(line[end]) { end = end + 1 }
+    if end == 0 { return .None }
+    let kw: Vec<u8> = []
+    for i in 0..end { kw.push(line[i]) }
+    let rest: Vec<u8> = []
+    for i in end..line.len { rest.push(line[i]) }
+    .Some((kw, rest))
+}
+
+/// If the first token is `Keyword=value`, split it at the `=`; otherwise return it unchanged.
+priv fn split_eq(move kw: Vec<u8>, move rest: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    for i in 0..kw.len() {
+        if kw[i] == '=' {
+            let k: Vec<u8> = []
+            for j in 0..i { k.push(kw[j]) }
+            let v: Vec<u8> = []
+            for j in i + 1..kw.len() { v.push(kw[j]) }
+            for j in 0..rest.len() { v.push(rest[j]) }
+            return (k, v)
+        }
+    }
+    (kw, rest)
+}
+
+/// Remove one surrounding pair of double quotes.
+priv fn strip_quotes(rest: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let from: u64 = if rest.len >= 2 && rest[0] == '"' { 1 } else { 0 }
+    let to: u64 = if rest.len >= 2 && rest[rest.len - 1] == '"' { rest.len - 1 } else { rest.len }
+    for i in from..to { out.push(rest[i]) }
+    out
+}
+
+priv fn parse_uint(s: [u8]) -> Option<u64> {
+    if s.len == 0 { return .None }
+    let v = 0u64
+    for i in 0..s.len {
+        if s[i] < '0' || s[i] > '9' { return .None }
+        let d = (s[i] - '0').to_u64()
+        if v > (0xffffffffffffffff - d) / 10 { return .None }
+        v = v * 10 + d
+    }
+    .Some(v)
+}
+
+priv fn parse_flag(s: [u8]) -> Option<bool> {
+    if eq_ignore_case(s, "yes") || eq_ignore_case(s, "1") || eq_ignore_case(s, "true") || eq_ignore_case(s, "on") { .Some(true) }
+    else if eq_ignore_case(s, "no") || eq_ignore_case(s, "0") || eq_ignore_case(s, "false") || eq_ignore_case(s, "off") { .Some(false) }
+    else { .None }
+}
+
+/// `N`, `N:rate` or `N:rate:full`, each a number.
+priv fn is_max_startups(s: [u8]) -> bool {
+    if s.len == 0 { return false }
+    let fields = 0u64
+    let i = 0u64
+    while i < s.len {
+        let start = i
+        while i < s.len && s[i] >= '0' && s[i] <= '9' { i = i + 1 }
+        if i == start { return false }
+        fields = fields + 1
+        if fields > 3 { return false }
+        if i < s.len {
+            if s[i] != ':' { return false }
+            i = i + 1
+            // A colon must be followed by another number.
+            if i == s.len { return false }
+        }
+    }
+    true
+}
+
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+priv fn eq_ignore_case(a: [u8], b: str) -> bool {
+    if a.len != b.len() { return false }
+    for i in 0..a.len { if lower(a[i]) != lower(b.byte(i)) { return false } }
+    true
+}
+
+priv fn bytes_to_text(bytes: [u8]) -> str {
+    let made = try { std.text.from_utf8_slice(bytes)? }
+    match made { .Ok(s) => s, .Err(_) => "?" }
+}
