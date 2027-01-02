@@ -88,7 +88,7 @@ test "a bad value on a later line names that line" {
 test "malformed values are refused" {
     for line in ["Port", "Port 0", "Port 70000", "Port abc", "MaxAuthTries 0", "LoginGraceTime -5",
         "PasswordAuthentication maybe", "PubkeyAuthentication 2", "HostKey", "ListenAddress",
-        "MaxStartups 10:30:60:90", "MaxStartups :30", "ChrootDirectory", "ClientAliveCountMax 0",
+        "MaxStartups 10:30:60:90", "MaxStartups :30", "ChrootDirectory", "MaxStartups 10:", "MaxStartups 10:30:", "ChrootDirectory \"/srv", "HostKey /a\"", "HostKey \"",
         "ClientAliveInterval x"] {
         let made = try { parse(bytes(line))? }
         assert made is .Err(_)
@@ -104,4 +104,15 @@ test "flag words accept yes, no, 1 and 0" {
     let .Some(c) = parse(bytes("PasswordAuthentication 1\nPubkeyAuthentication 0\n"))? else { assert false; return }
     assert c.password_authentication == .Some(true)
     assert c.pubkey_authentication == .Some(false)
+}
+
+test "only a trailing carriage return is dropped, and ClientAliveCountMax may be 0" {
+    let .Some(c) = parse(bytes("HostKey /a\rb\r\nClientAliveCountMax 0\r\n"))? else { assert false; return }
+    assert c.host_key == .Some(bytes("/a\rb"))
+    assert c.client_alive_count_max == .Some(0)
+}
+
+test "a hash inside a word is part of it" {
+    let .Some(c) = parse(bytes("HostKey /etc/ssh/key#1 # the key\n"))? else { assert false; return }
+    assert c.host_key == .Some(bytes("/etc/ssh/key#1"))
 }

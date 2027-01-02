@@ -57,9 +57,8 @@ pub fn parse(data: [u8]) -> Option<Config> fails { ConfigErr } {
 /// One line, minus a trailing carriage return.
 priv fn take_line(seg: [u8]) -> Vec<u8> {
     let out: Vec<u8> = []
-    for i in 0..seg.len {
-        if seg[i] != '\r' { out.push(seg[i]) }
-    }
+    let n = if seg.len > 0 && seg[seg.len - 1] == '\r' { seg.len - 1 } else { seg.len }
+    for i in 0..n { out.push(seg[i]) }
     out
 }
 
@@ -70,7 +69,11 @@ priv fn process_line(mut cfg: Config, raw: [u8], line_no: u64) -> () fails { Con
     if eq_ignore_case(kw0, "match") { fail ConfigErr.Bad { line: line_no, reason: "Match blocks are not supported" } }
     // `Keyword=value` and `Keyword value` are both accepted, as sshd does.
     let (kw, value_rest) = split_eq(kw0, rest0)
-    let value = trim(strip_quotes(trim(value_rest)))
+    let raw_value = trim(value_rest)
+    let opens = raw_value.len() > 0 && raw_value[0] == '"'
+    let closes = raw_value.len() > 0 && raw_value[raw_value.len() - 1] == '"'
+    if opens != closes || (opens && raw_value.len() < 2) { return bad(line_no, "unmatched quote")? }
+    let value = trim(strip_quotes(raw_value.view_of()))
     if eq_ignore_case(kw, "port") {
         // sshd listens on every Port, so a second one cannot be dropped.
         if cfg.port is .Some(_) { return bad(line_no, "port may only be given once")? }
@@ -121,7 +124,7 @@ priv fn process_line(mut cfg: Config, raw: [u8], line_no: u64) -> () fails { Con
     } else if eq_ignore_case(kw, "clientalivecountmax") {
         if cfg.client_alive_count_max is .None {
             let .Some(n) = parse_uint(value) else { return bad(line_no, "clientalivecountmax is not a number")? }
-            if n < 1 || n > 0xffffffff { return bad(line_no, "clientalivecountmax out of range")? }
+            if n > 0xffffffff { return bad(line_no, "clientalivecountmax out of range")? }
             cfg.client_alive_count_max = .Some(n.to_u32())
         }
     } else if eq_ignore_case(kw, "passwordauthentication") {
@@ -146,13 +149,13 @@ priv fn bad(line: u64, reason: str) fails { ConfigErr } {
 
 priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' }
 
-/// Up to the first `#` that is not inside a double-quoted string.
+/// Up to the first `#` that starts a word and is not inside a double-quoted string.
 priv fn strip_comment(line: [u8]) -> Vec<u8> {
     let out: Vec<u8> = []
     let quoted = false
     for i in 0..line.len {
         if line[i] == '"' { quoted = !quoted }
-        if line[i] == '#' && !quoted { break }
+        if line[i] == '#' && !quoted && (i == 0 || is_space(line[i - 1])) { break }
         out.push(line[i])
     }
     out
@@ -236,6 +239,8 @@ priv fn is_max_startups(s: [u8]) -> bool {
         if i < s.len {
             if s[i] != ':' { return false }
             i = i + 1
+            // A colon must be followed by another number.
+            if i == s.len { return false }
         }
     }
     true
